@@ -17,51 +17,7 @@
 <script
 	src="https://ajax.googleapis.com/ajax/libs/jquery/3.5.1/jquery.min.js"></script>
 <script>
-    window.onload = () => {
-    	
-    	example = {
-    			"filterSet": ["movie_title", "duration", "plot_keywords","actors"],
-    			"conditions": [
-    				{
-    					"fieldName" : "actors",
-    					"operator" : "CONTAINS_ALL",
-    					"values" : ["Kate Winslet", "Leonardo DiCaprio"]			
-    				}
-    			]
-    		}
-    	
-    	$("textarea#query").val(JSON.stringify(example, undefined, 4))
-    	
-    }
-        function sendQuery() {
 
-            var request = $("textarea#query").val();
-
-            try {
-                request = JSON.parse(request);
-            } catch {
-                document.getElementById("result").innerHTML = "Request is an invalid JSON";
-                return;
-            }
-
-            fetch('http://localhost:8080/queyAndGetSelectedMovieAttributes', {
-    method: 'post',
-    headers: {
-      'Content-Type': 'application/json'
-      // 'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: JSON.stringify(request)
-  }).then(function(response) {
-    response.json().then(function(data) {
-        document.getElementById("result").innerHTML = JSON.stringify(data,undefined,4);
-       
-  });
-    
-  })
-
-
-            
-        }
         
         
  function addSuggestions(data) {
