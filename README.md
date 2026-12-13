@@ -7,12 +7,12 @@ Spring Boot demo for [Kiara](https://github.com/kapoorlabs/kiara). To try Kiara 
 
 See the [benchmark report](docs/lucene-comparison.md) for measured feature coverage,
 query latency, index build time, retained heap, methodology and limitations.
-The demo and [standalone benchmark project](benchmarks/pom.xml) use Kiara 2.0.16.
+The demo and [standalone benchmark project](benchmarks/pom.xml) use Kiara 2.0.17.
 The demo targets Java 8; the benchmark uses Lucene 10.5.2 and requires JDK 21+.
 The checked-in report and raw results were regenerated with published Kiara
-2.0.16 and Lucene 10.5.2. All 30 workers built successfully, including both
+2.0.17 and Lucene 10.5.2. All 30 workers built successfully, including both
 schedule sizes that previously failed with 2.0.15: 738 scenario/fork measurements
-and 37,110 raw latency samples were recorded across the full matrix.
+and 40,914 raw latency samples were recorded across the full matrix.
 The default workload matrix matches the TypeScript report's five dataset entries:
 real retail (3,788 products), synthetic catalogs (10,000 and 100,000 products),
 and synthetic schedules (10,000 and 100,000 events), each with distinct queries.
