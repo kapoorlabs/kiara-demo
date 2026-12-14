@@ -1,6 +1,9 @@
 services:
   voltdb:
     build: .
+    # VoltDB 10.1.1 ships x86-64 natives only (libcatalog-10.1.1.so); on ARM hosts
+    # the server must run emulated via Rosetta/QEMU. x86 hosts are unaffected.
+    platform: linux/amd64
     cpus: 4
     mem_limit: 8g
     shm_size: 1g

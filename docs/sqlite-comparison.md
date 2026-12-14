@@ -1,18 +1,18 @@
-# **Kiara DB and SQLite: in-memory read-execution comparison**
+# **Kiara DB and SQLite: tuned in-memory read-execution comparison**
 
 This experiment compares embedded Kiara with SQLite through Xerial JDBC, using the same five
 retail/catalog/schedule fixtures and independent result oracle. It is a warm, synchronous,
 single-connection read experiment, not a universal database ranking or a throughput benchmark.
 
-[Raw trials, SQL alternatives, bound parameters, plans, VM bytecode and index inventories](../benchmarks/sqlite-comparison.json) |
+[Raw trials, SQL, bound parameters, plans, VM bytecode and index inventories](../benchmarks/sqlite-comparison.json) |
 [Reproduction](../benchmarks/sqlite/README.md) |
 [Harness](../benchmarks/src/main/java/com/kapoorlabs/benchmark/SqliteBenchmark.java)
 
-Generated: 2026-10-28T14:51:02.142070400Z.
+Generated: 2026-12-13T20:38:50.182869Z.
 
-Versions: Kiara **2.0.16**, SQLite **3.53.4**, Xerial JDBC **3.53.4.0**; both workers use Java **21.0.12.1+1-LTS**.
+Versions: Kiara **2.0.17**, SQLite **3.53.4**, Xerial JDBC **3.53.4.0**; both workers use Java **21.0.12.1+1-LTS**.
 
-Measured executable SHA-256: `580a3396b9bb455947c0cf48a886b671fa587cf318982a8f1fbc107828cc6a27`.
+Measured executable SHA-256: `6519504b48136bf4c9a232d4c1591cf5f43aeda5dc70bf064a9fd3e5ddfe6a3b`.
 
 ## Timing boundary and fairness
 
@@ -20,7 +20,7 @@ Measured executable SHA-256: `580a3396b9bb455947c0cf48a886b671fa587cf318982a8f1f
 | --- | --- | --- |
 | Included | Search API and eager Java result-map creation | Prepared execution, all cursor steps, JDBC/JNI conversion, eager Java result-map creation, cursor closure |
 | Prepared before timing | Conditions, projection, limit | SQL compilation and parameter binding |
-| Excluded | Fixture/index construction, ID extraction, validation | Schema/loading/indexes/ANALYZE, plan inspection, ID extraction, validation |
+| Excluded | Fixture/index construction, ID extraction, validation | Schema/loading/index setup, plan inspection, ID extraction, validation |
 | Timed result shape | ID-only maps, or ID/CATEGORY/PRICE maps | Same map keys and Java container types |
 | Storage | In-memory Kiara store | Private connection-local `:memory:` database; temporary work in memory |
 
@@ -32,12 +32,14 @@ JNI/JDBC and cursor overhead; Kiara reconstructs values through its search API.
 This is application-facing embedded execution with materialization, **not pure native SQL
 execution, pure index traversal, CPU time, or a direct continuation of the VoltDB timing boundary**.
 
-## SQLite physical design and tuning
+## SQLite physical design
 
 SQLite uses typed scalar columns, indexed list-child rows, paired interval endpoints and
 Kiara-compatible missing-value sentinels. This reuses the validated relational representation
 and portable SQL compiler; it does not connect to VoltDB. Fixture numeric values lie within
 exact binary64 integer range; interval endpoints are stored as 64-bit integers.
+
+## Workload-specific tuning
 
 Scalar indexes include result IDs for covering scans. Compound indexes cover tested conjunctions;
 interval indexes include lower/upper endpoints, and child indexes cover text, number, owner,
@@ -94,17 +96,19 @@ Win counts and geometric ratios are neither total batch latency nor measured thr
 
 | Dataset | Equivalent queries | SQLite / Kiara | Exploratory 95% interval | Lower p50: Kiara / SQLite |
 | --- | ---: | ---: | --- | ---: |
-| retail-3788 | 5 | 5.300x | 4.831-6.471x | 5 / 0 |
-| catalog-10000 | 21 | 1.675x | 1.431-1.744x | 16 / 5 |
-| catalog-100000 | 21 | 0.613x | 0.538-0.683x | 7 / 14 |
-| schedule-10000 | 21 | 0.687x | 0.653-0.730x | 14 / 7 |
-| schedule-100000 | 21 | 0.299x | 0.286-0.309x | 12 / 9 |
+| retail-3788 | 5 | 5.650x | 4.579-5.908x | 5 / 0 |
+| catalog-10000 | 21 | 2.716x | 2.417-2.935x | 19 / 2 |
+| catalog-100000 | 21 | 1.099x | 0.843-1.176x | 13 / 8 |
+| schedule-10000 | 21 | 0.923x | 0.790-1.065x | 14 / 7 |
+| schedule-100000 | 21 | 0.382x | 0.256-0.443x | 11 / 10 |
 
-Evidence: 50 measured trials, 5 tuning trials, 197 candidates (0 timed out), 1010 timed scenario/trial entries, and 96240 raw execution samples.
+Evidence: 50 measured trials, 5 tuning trials, 197 candidates (0 timed out), 1010 timed scenario/trial entries, and 99615 raw execution samples.
 
 KNOWN_DECIMAL_TRUNCATION: 40 scenario/trial entries; excluded from ratios.
 
 UNSUPPORTED: 180 scenario/trial entries; excluded from ratios.
+
+QUERY_TIMEOUT: 0 scenario/trial entries; excluded from ratios.
 
 ## Detailed results
 
@@ -120,32 +124,29 @@ Fixture SHA-256: `04e397cbe48dcf487b9dfbdb8e5e47e587ae6160fa1bd0115af29582525c62
 
 | Query | Status K / S | Matches K / S | p50 us K / S | p95 us K / S | Samples K / S | S/K | Frozen SQLite variant |
 | --- | --- | ---: | ---: | ---: | --- | ---: | --- |
-| **decimal-between-japan**: Japan AND historical unitPrice between GBP 1 and 2 | KNOWN_DECIMAL_TRUNCATION / PASS | 86 / 56 | 32.303 / 231.021 | 54.305 / 292.127 | 101 / 101 | n/a | indexed-default |
-| **decimal-lt**: price LESS_THAN [0.20] | KNOWN_DECIMAL_TRUNCATION / PASS | 0 / 121 | 0.300 / 103.309 | 0.700 / 145.913 | 101 / 101 | n/a | indexed-default |
-| **keyword-stem**: lanterns | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **keyword-typo**: candle holdr | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **markets-all**: tags CONTAINS_ALL [Japan, France] | PASS / PASS | 172 / 172 | 54.205 / 391.035 | 80.007 / 440.638 | 101 / 101 | 7.2140x | intersections |
-| **markets-either**: tags CONTAINS_EITHER [Japan, Australia] | PASS / PASS | 706 / 706 | 171.216 / 642.457 | 213.719 / 732.064 | 101 / 101 | 3.7523x | intersections |
-| **markets-not**: tags NOT_CONTAINS [United Kingdom] | PASS / PASS | 6 / 6 | 248.322 / 654.660 | 320.751 / 710.965 | 101 / 101 | 2.6363x | set-difference |
-| **one-edit-suggestion**: lanern | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **prefix-predictions**: lant | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **projection**: tags CONTAINS_EITHER [Japan] | PASS / PASS | 215 / 215 | 56.206 / 549.056 | 87.908 / 709.168 | 101 / 101 | 9.7686x | indexed-default |
-| **units-gte**: quantity GREATER_THAN_EQUAL [20000] | PASS / PASS | 18 / 18 | 3.200 / 19.202 | 3.500 / 26.402 | 101 / 101 | 6.0006x | indexed-default |
+| **decimal-between-japan**: Japan AND historical unitPrice between GBP 1 and 2 | KNOWN_DECIMAL_TRUNCATION / PASS | 86 / 56 | 16.250 / 87.166 | 18.667 / 99.875 | 101 / 101 | n/a | indexed-default |
+| **decimal-lt**: price LESS_THAN [0.20] | KNOWN_DECIMAL_TRUNCATION / PASS | 0 / 121 | 0.125 / 39.500 | 0.125 / 46.625 | 101 / 101 | n/a | indexed-default |
+| **keyword-stem**: lanterns | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **keyword-typo**: candle holdr | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **markets-all**: tags CONTAINS_ALL [Japan, France] | PASS / PASS | 172 / 172 | 19.292 / 148.542 | 29.167 / 173.666 | 101 / 101 | 7.6997x | intersections |
+| **markets-either**: tags CONTAINS_EITHER [Japan, Australia] | PASS / PASS | 706 / 706 | 80.250 / 277.917 | 108.875 / 328.209 | 101 / 101 | 3.4631x | intersections |
+| **markets-not**: tags NOT_CONTAINS [United Kingdom] | PASS / PASS | 6 / 6 | 45.625 / 216.833 | 53.500 / 251.709 | 101 / 101 | 4.7525x | set-difference |
+| **one-edit-suggestion**: lanern | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **prefix-predictions**: lant | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **projection**: tags CONTAINS_EITHER [Japan] | PASS / PASS | 215 / 215 | 25.125 / 228.208 | 36.458 / 316.500 | 101 / 101 | 9.0829x | indexed-default |
+| **units-gte**: quantity GREATER_THAN_EQUAL [20000] | PASS / PASS | 18 / 18 | 1.583 / 7.916 | 2.000 / 9.750 | 101 / 101 | 5.0006x | indexed-default |
 
 Lowest and highest per-query ratios (descriptive, not universal speedups):
 
-- `markets-not`: Kiara 0.248322 ms; SQLite 0.654660 ms; SQLite/Kiara 2.636335.
-  - Plan: `MERGE (EXCEPT)`.
-  - Plan: `LEFT`.
-  - Plan: `SCAN r USING COVERING INDEX sqlite_autoindex_records_1`.
-  - Plan: `RIGHT`.
+- `markets-either`: Kiara 0.080250 ms; SQLite 0.277917 ms; SQLite/Kiara 3.463140.
   - Plan: `SEARCH v USING COVERING INDEX text_values (field=? AND text_value=?)`.
-- `projection`: Kiara 0.056206 ms; SQLite 0.549056 ms; SQLite/Kiara 9.768637.
+  - Plan: `USE TEMP B-TREE FOR DISTINCT`.
+- `projection`: Kiara 0.025125 ms; SQLite 0.228208 ms; SQLite/Kiara 9.082905.
   - Plan: `SEARCH v0 USING COVERING INDEX text_values (field=? AND text_value=?)`.
   - Plan: `SEARCH r USING INDEX sqlite_autoindex_records_1 (id=?)`.
   - Plan: `USE TEMP B-TREE FOR DISTINCT`.
 
-Post hoc sensitivity: removing the minimum and maximum ratios yields 5.456x. **Do not discard those queries or replace the primary aggregate with this value.** This changes workload composition, unlike the fixed-workload bootstrap.
+Post hoc sensitivity: removing the minimum and maximum ratios yields 5.677x. **Do not discard those queries or replace the primary aggregate with this value.** This changes workload composition, unlike the fixed-workload bootstrap.
 
 ### catalog-10000
 
@@ -155,53 +156,56 @@ Fixture SHA-256: `383a988f19108a3700f55a21303fa6fe4b1c88f1945e175c409b8a0134c27a
 
 | Query | Status K / S | Matches K / S | p50 us K / S | p95 us K / S | Samples K / S | S/K | Frozen SQLite variant |
 | --- | --- | ---: | ---: | ---: | --- | ---: | --- |
-| **and-three**: active status AND emea region AND Brand7 | PASS / PASS | 29 / 29 | 337.031 / 41.304 | 406.935 / 70.107 | 101 / 101 | 0.1226x | indexed-default |
-| **boolean-sale**: on sale AND category3 | PASS / PASS | 129 / 129 | 113.811 / 89.508 | 161.516 / 128.713 | 101 / 101 | 0.7865x | indexed-default |
-| **brand-equal**: brand EQUAL [BRAND7] | PASS / PASS | 189 / 189 | 24.303 / 122.612 | 31.003 / 159.116 | 101 / 101 | 5.0451x | indexed-default |
-| **decimal-equal**: price EQUAL [19.99] | KNOWN_DECIMAL_TRUNCATION / PASS | 25 / 0 | 3.600 / 9.501 | 4.300 / 10.101 | 101 / 101 | n/a | indexed-default |
-| **decimal-gte**: price GREATER_THAN_EQUAL [495.25] | KNOWN_DECIMAL_TRUNCATION / PASS | 101 / 99 | 14.801 / 61.906 | 19.502 / 88.910 | 101 / 101 | n/a | indexed-default |
-| **decimal-lte**: price LESS_THAN_EQUAL [19.50] | KNOWN_DECIMAL_TRUNCATION / PASS | 294 / 282 | 54.505 / 172.115 | 81.808 / 221.724 | 101 / 101 | n/a | indexed-default |
-| **enum-tier**: tier PRO AND status active | PASS / PASS | 2263 / 2263 | 1066.305 / 1437.140 | 1175.916 / 1542.954 | 101 / 101 | 1.3478x | indexed-default |
-| **keyword-discovery**: active emea | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **keyword-filtered**: wireles lamp | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **keyword-punctuation**: wireless, lamp! | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **keyword-stem**: chargers | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **keyword-typo**: wireles lamp | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **limit-20**: status EQUAL [active] | PASS / PASS | 20 / 20 | 1314.227 / 26.303 | 1521.850 / 35.103 | 101 / 101 | n/a | indexed-default |
-| **long-views**: serial GREATER_THAN [3004990000] | PASS / PASS | 23 / 23 | 3.900 / 21.803 | 4.300 / 26.602 | 101 / 101 | 5.5905x | indexed-default |
-| **one-edit-suggestion**: keybord | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **prefix-predictions**: wirel | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **projection**: brand EQUAL [Brand7] | PASS / PASS | 189 / 189 | 51.606 / 337.934 | 80.808 / 388.638 | 101 / 101 | 6.5483x | indexed-default |
-| **region-in**: region EQUAL [emea, apac] | PASS / PASS | 4009 / 4009 | 891.000 / 2465.940 | 1086.207 / 2543.818 | 101 / 101 | 2.7676x | indexed-default |
-| **sizes-all**: sizes 9 AND 10 AND category3 | PASS / PASS | 29 / 29 | 126.812 / 460.648 | 172.017 / 525.451 | 101 / 101 | 3.6325x | correlated-exists |
-| **sizes-either**: size 13 AND region emea | PASS / PASS | 486 / 486 | 477.376 / 916.589 | 556.555 / 994.796 | 101 / 101 | 1.9201x | intersections |
-| **stars-between**: quantity BETWEEN 2 and 3 | PASS / PASS | 4054 / 4054 | 1243.940 / 2425.242 | 2088.106 / 2512.351 | 101 / 101 | 1.9496x | indexed-default |
-| **stars-gt**: quantity GREATER_THAN [4] | PASS / PASS | 2009 / 2009 | 492.048 / 1127.111 | 569.356 / 1212.019 | 101 / 101 | 2.2907x | indexed-default |
-| **stars-gte**: quantity GREATER_THAN_EQUAL [4] | PASS / PASS | 3935 / 3935 | 1094.808 / 2227.091 | 1629.761 / 2336.129 | 101 / 101 | 2.0342x | indexed-default |
-| **stars-lt**: quantity LESS_THAN [2] | PASS / PASS | 2011 / 2011 | 488.149 / 1182.415 | 565.957 / 1247.422 | 101 / 101 | 2.4222x | indexed-default |
-| **stars-lte**: quantity LESS_THAN_EQUAL [2] | PASS / PASS | 4042 / 4042 | 1133.810 / 2406.734 | 1660.361 / 2494.346 | 101 / 101 | 2.1227x | indexed-default |
-| **status-not-equal**: status NOT_EQUAL [archived] | PASS / PASS | 8000 / 8000 | 1724.971 / 4882.119 | 2602.156 / 5013.730 | 101 / 101 | 2.8303x | direct-in |
-| **supplier-known**: supplier known AND Brand7 | PASS / PASS | 175 / 175 | 236.723 / 122.512 | 288.328 / 165.017 | 101 / 101 | 0.5175x | direct-in |
-| **supplier-null**: supplier missing AND region emea | PASS / PASS | 195 / 195 | 169.527 / 127.213 | 220.621 / 173.618 | 101 / 101 | 0.7504x | indexed-default |
-| **tags-all**: tags CONTAINS_ALL [wireless, premium] | PASS / PASS | 101 / 101 | 50.205 / 449.144 | 73.407 / 530.952 | 101 / 101 | 8.9462x | intersections |
-| **tags-either**: tags CONTAINS_EITHER [gift, premium] | PASS / PASS | 2196 / 2196 | 702.459 / 2225.838 | 819.869 / 2360.230 | 101 / 101 | 3.1686x | intersections |
-| **tags-either-null**: Brand7 AND tags missing or contain eco | PASS / PASS | 43 / 43 | 32.105 / 310.430 | 57.405 / 371.437 | 101 / 101 | 9.6692x | correlated-exists |
-| **tags-exclude**: active status AND tags exclude clearance | PASS / PASS | 6142 / 6142 | 609243.203 / 4722.761 | 619365.561 / 4929.520 | 15 / 101 | 0.0078x | set-difference |
-| **typed-results**: brand EQUAL [Brand7] | PASS / PASS | 189 / 189 | n/a | n/a | 0 / 0 | n/a | not timed |
+| **and-three**: active status AND emea region AND Brand7 | PASS / PASS | 29 / 29 | 65.417 / 17.625 | 97.750 / 20.459 | 101 / 101 | 0.2694x | indexed-default |
+| **boolean-sale**: on sale AND category3 | PASS / PASS | 129 / 129 | 29.209 / 44.792 | 42.792 / 54.834 | 101 / 101 | 1.5335x | indexed-default |
+| **brand-equal**: brand EQUAL [BRAND7] | PASS / PASS | 189 / 189 | 12.875 / 64.875 | 16.542 / 79.375 | 101 / 101 | 5.0388x | indexed-default |
+| **decimal-equal**: price EQUAL [19.99] | KNOWN_DECIMAL_TRUNCATION / PASS | 25 / 0 | 1.625 / 3.208 | 1.875 / 3.375 | 101 / 101 | n/a | indexed-default |
+| **decimal-gte**: price GREATER_THAN_EQUAL [495.25] | KNOWN_DECIMAL_TRUNCATION / PASS | 101 / 99 | 7.792 / 32.792 | 9.416 / 41.792 | 101 / 101 | n/a | indexed-default |
+| **decimal-lte**: price LESS_THAN_EQUAL [19.50] | KNOWN_DECIMAL_TRUNCATION / PASS | 294 / 282 | 23.667 / 97.334 | 29.208 / 121.125 | 101 / 101 | n/a | indexed-default |
+| **enum-tier**: tier PRO AND status active | PASS / PASS | 2263 / 2263 | 316.041 / 774.333 | 527.583 / 879.417 | 101 / 101 | 2.4501x | indexed-default |
+| **keyword-discovery**: active emea | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **keyword-filtered**: wireles lamp | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **keyword-punctuation**: wireless, lamp! | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **keyword-stem**: chargers | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **keyword-typo**: wireles lamp | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **limit-20**: status EQUAL [active] | PASS / PASS | 20 / 20 | 500.500 / 11.000 | 2414.334 / 12.792 | 101 / 101 | n/a | indexed-default |
+| **long-views**: serial GREATER_THAN [3004990000] | PASS / PASS | 23 / 23 | 1.917 / 10.333 | 2.125 / 12.666 | 101 / 101 | 5.3902x | indexed-default |
+| **one-edit-suggestion**: keybord | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **prefix-predictions**: wirel | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **projection**: brand EQUAL [Brand7] | PASS / PASS | 189 / 189 | 23.458 / 164.042 | 31.792 / 213.959 | 101 / 101 | 6.9930x | indexed-default |
+| **region-in**: region EQUAL [emea, apac] | PASS / PASS | 4009 / 4009 | 326.833 / 1302.625 | 643.625 / 1450.416 | 101 / 101 | 3.9856x | indexed-default |
+| **sizes-all**: sizes 9 AND 10 AND category3 | PASS / PASS | 29 / 29 | 24.167 / 169.750 | 27.708 / 200.042 | 101 / 101 | 7.0240x | correlated-exists |
+| **sizes-either**: size 13 AND region emea | PASS / PASS | 486 / 486 | 127.666 / 378.708 | 169.500 / 460.834 | 101 / 101 | 2.9664x | intersections |
+| **stars-between**: quantity BETWEEN 2 and 3 | PASS / PASS | 4054 / 4054 | 404.875 / 1305.708 | 1546.916 / 1460.125 | 101 / 101 | 3.2250x | indexed-default |
+| **stars-gt**: quantity GREATER_THAN [4] | PASS / PASS | 2009 / 2009 | 195.917 / 655.708 | 253.291 / 772.167 | 101 / 101 | 3.3469x | indexed-default |
+| **stars-gte**: quantity GREATER_THAN_EQUAL [4] | PASS / PASS | 3935 / 3935 | 395.292 / 1225.625 | 1098.250 / 1349.959 | 101 / 101 | 3.1006x | indexed-default |
+| **stars-lt**: quantity LESS_THAN [2] | PASS / PASS | 2011 / 2011 | 182.292 / 671.250 | 233.334 / 744.375 | 101 / 101 | 3.6823x | indexed-default |
+| **stars-lte**: quantity LESS_THAN_EQUAL [2] | PASS / PASS | 4042 / 4042 | 395.000 / 1348.709 | 818.875 / 1486.708 | 101 / 101 | 3.4145x | indexed-default |
+| **status-not-equal**: status NOT_EQUAL [archived] | PASS / PASS | 8000 / 8000 | 718.542 / 2686.834 | 3107.500 / 2970.417 | 101 / 101 | 3.7393x | indexed-default |
+| **supplier-known**: supplier known AND Brand7 | PASS / PASS | 175 / 175 | 45.875 / 64.083 | 59.167 / 80.042 | 101 / 101 | 1.3969x | direct-in |
+| **supplier-null**: supplier missing AND region emea | PASS / PASS | 195 / 195 | 43.458 / 67.834 | 54.041 / 83.416 | 101 / 101 | 1.5609x | indexed-default |
+| **tags-all**: tags CONTAINS_ALL [wireless, premium] | PASS / PASS | 101 / 101 | 12.000 / 170.541 | 16.208 / 204.000 | 101 / 101 | 14.2118x | intersections |
+| **tags-either**: tags CONTAINS_EITHER [gift, premium] | PASS / PASS | 2196 / 2196 | 282.917 / 1020.250 | 621.625 / 1169.292 | 101 / 101 | 3.6062x | direct-in |
+| **tags-either-null**: Brand7 AND tags missing or contain eco | PASS / PASS | 43 / 43 | 12.041 / 120.375 | 13.750 / 137.250 | 101 / 101 | 9.9971x | correlated-exists |
+| **tags-exclude**: active status AND tags exclude clearance | PASS / PASS | 6142 / 6142 | 49350.375 / 2285.208 | 51282.667 / 2562.792 | 58-63 / 101 | 0.0463x | set-difference |
+| **typed-results**: brand EQUAL [Brand7] | PASS / PASS | 189 / 189 | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
 
 Lowest and highest per-query ratios (descriptive, not universal speedups):
 
-- `tags-exclude`: Kiara 609.243203 ms; SQLite 4.722761 ms; SQLite/Kiara 0.007752.
+- `tags-exclude`: Kiara 49.350375 ms; SQLite 2.285208 ms; SQLite/Kiara 0.046306.
   - Plan: `MERGE (EXCEPT)`.
   - Plan: `LEFT`.
   - Plan: `SEARCH r USING COVERING INDEX scalar_status (f_status=?)`.
   - Plan: `RIGHT`.
   - Plan: `SEARCH v USING COVERING INDEX text_values (field=? AND text_value=?)`.
-- `tags-either-null`: Kiara 0.032105 ms; SQLite 0.310430 ms; SQLite/Kiara 9.669210.
-  - Plan: `SEARCH r USING COVERING INDEX composite_7 (f_brand=?)`.
-  - Plan: `SEARCH v EXISTS USING COVERING INDEX text_values (field=? AND text_value=? AND id=?)`.
+- `tags-all`: Kiara 0.012000 ms; SQLite 0.170541 ms; SQLite/Kiara 14.211750.
+  - Plan: `MERGE (INTERSECT)`.
+  - Plan: `LEFT`.
+  - Plan: `SEARCH v USING COVERING INDEX text_values (field=? AND text_value=?)`.
+  - Plan: `RIGHT`.
+  - Plan: `SEARCH v USING COVERING INDEX text_values (field=? AND text_value=?)`.
 
-Post hoc sensitivity: removing the minimum and maximum ratios yields 2.027x. **Do not discard those queries or replace the primary aggregate with this value.** This changes workload composition, unlike the fixed-workload bootstrap.
+Post hoc sensitivity: removing the minimum and maximum ratios yields 3.085x. **Do not discard those queries or replace the primary aggregate with this value.** This changes workload composition, unlike the fixed-workload bootstrap.
 
 ### catalog-100000
 
@@ -211,56 +215,52 @@ Fixture SHA-256: `cb4a74653fef3a19dabbff894b67aeb6986e7ad9b271489c68563e3ff6e8c5
 
 | Query | Status K / S | Matches K / S | p50 us K / S | p95 us K / S | Samples K / S | S/K | Frozen SQLite variant |
 | --- | --- | ---: | ---: | ---: | --- | ---: | --- |
-| **and-three**: active status AND emea region AND Brand7 | PASS / PASS | 267 / 267 | 7714.287 / 188.517 | 9570.171 / 234.023 | 101 / 101 | 0.0244x | indexed-default |
-| **boolean-sale**: on sale AND category3 | PASS / PASS | 1327 / 1327 | 2339.418 / 836.973 | 4186.825 / 932.883 | 101 / 101 | 0.3578x | indexed-default |
-| **brand-equal**: brand EQUAL [BRAND7] | PASS / PASS | 1951 / 1951 | 541.752 / 1204.418 | 619.255 / 1279.426 | 101 / 101 | 2.2232x | indexed-default |
-| **decimal-equal**: price EQUAL [19.99] | KNOWN_DECIMAL_TRUNCATION / PASS | 209 / 3 | 36.603 / 11.501 | 59.806 / 15.002 | 101 / 101 | n/a | indexed-default |
-| **decimal-gte**: price GREATER_THAN_EQUAL [495.25] | KNOWN_DECIMAL_TRUNCATION / PASS | 991 / 950 | 306.335 / 531.847 | 371.142 / 609.158 | 101 / 101 | n/a | indexed-default |
-| **decimal-lte**: price LESS_THAN_EQUAL [19.50] | KNOWN_DECIMAL_TRUNCATION / PASS | 2975 / 2869 | 1015.097 / 1713.867 | 1274.098 / 1835.671 | 101 / 101 | n/a | indexed-default |
-| **enum-tier**: tier PRO AND status active | PASS / PASS | 23329 / 23329 | 31308.902 / 14406.195 | 35519.972 / 15065.909 | 82-93 / 101 | 0.4601x | indexed-default |
-| **keyword-discovery**: active emea | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **keyword-filtered**: wireles lamp | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **keyword-punctuation**: wireless, lamp! | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **keyword-stem**: chargers | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **keyword-typo**: wireles lamp | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **limit-20**: status EQUAL [active] | PASS / PASS | 20 / 20 | 39750.095 / 26.803 | 44808.595 / 42.905 | 72-85 / 101 | n/a | indexed-default |
-| **long-views**: serial GREATER_THAN [3004990000] | PASS / PASS | 208 / 208 | 48.704 / 120.112 | 72.608 / 157.015 | 101 / 101 | 2.4662x | indexed-default |
-| **one-edit-suggestion**: keybord | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **prefix-predictions**: wirel | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a | n/a | 0 / 0 | n/a | not timed |
-| **projection**: brand EQUAL [Brand7] | PASS / PASS | 1951 / 1951 | 805.569 / 3895.272 | 926.187 / 4770.656 | 101 / 101 | 4.8354x | indexed-default |
-| **region-in**: region EQUAL [emea, apac] | PASS / PASS | 40009 / 40009 | 28797.651 / 24033.888 | 33090.285 / 24642.402 | 82-101 / 101 | 0.8346x | direct-in |
-| **sizes-all**: sizes 9 AND 10 AND category3 | PASS / PASS | 260 / 260 | 3593.134 / 4530.521 | 5532.202 / 4846.551 | 101 / 101 | 1.2609x | correlated-exists |
-| **sizes-either**: size 13 AND region emea | PASS / PASS | 4866 / 4866 | 12517.127 / 8797.815 | 15039.394 / 9191.051 | 101 / 101 | 0.7029x | intersections |
-| **stars-between**: quantity BETWEEN 2 and 3 | PASS / PASS | 39960 / 39960 | 37867.716 / 23535.807 | 43643.499 / 24584.503 | 66-90 / 101 | 0.6215x | indexed-default |
-| **stars-gt**: quantity GREATER_THAN [4] | PASS / PASS | 20122 / 20122 | 16243.095 / 11241.994 | 17859.444 / 11598.028 | 101 / 101 | 0.6921x | indexed-default |
-| **stars-gte**: quantity GREATER_THAN_EQUAL [4] | PASS / PASS | 39805 / 39805 | 37106.631 / 22009.482 | 42338.829 / 22611.907 | 70-79 / 101 | 0.5931x | indexed-default |
-| **stars-lt**: quantity LESS_THAN [2] | PASS / PASS | 20235 / 20235 | 17718.429 / 11901.241 | 20917.324 / 12711.539 | 101 / 101 | 0.6717x | indexed-default |
-| **stars-lte**: quantity LESS_THAN_EQUAL [2] | PASS / PASS | 40131 / 40131 | 36181.924 / 23847.113 | 42184.998 / 24360.196 | 68-85 / 101 | 0.6591x | indexed-default |
-| **status-not-equal**: status NOT_EQUAL [archived] | PASS / PASS | 80000 / 80000 | 46983.517 / 48661.621 | 60637.142 / 52203.329 | 47-58 / 57-60 | 1.0357x | direct-in |
-| **supplier-known**: supplier known AND Brand7 | PASS / PASS | 1774 / 1774 | 7644.047 / 1177.601 | 9498.556 / 1241.206 | 101 / 101 | 0.1541x | direct-in |
-| **supplier-null**: supplier missing AND region emea | PASS / PASS | 1980 / 1980 | 3027.101 / 1235.621 | 5734.113 / 1317.229 | 101 / 101 | 0.4082x | indexed-default |
-| **tags-all**: tags CONTAINS_ALL [wireless, premium] | PASS / PASS | 1048 / 1048 | 788.773 / 4347.409 | 911.387 / 4636.453 | 101 / 101 | 5.5116x | intersections |
-| **tags-either**: tags CONTAINS_EITHER [gift, premium] | PASS / PASS | 21951 / 21951 | 26258.478 / 23840.432 | 29230.058 / 24648.411 | 98-101 / 101 | 0.9079x | intersections |
-| **tags-either-null**: Brand7 AND tags missing or contain eco | PASS / PASS | 391 / 391 | 885.385 / 3224.689 | 1003.309 / 3335.299 | 101 / 101 | 3.6421x | correlated-exists |
-| **tags-exclude**: active status AND tags exclude clearance | PASS / PASS | 61996 / 61996 | 14663549.601 / 47469.675 | 14810246.127 / 49352.203 | 15 / 60-61 | 0.0032x | set-difference |
-| **typed-results**: brand EQUAL [Brand7] | PASS / PASS | 1951 / 1951 | n/a | n/a | 0 / 0 | n/a | not timed |
+| **and-three**: active status AND emea region AND Brand7 | PASS / PASS | 267 / 267 | 1843.042 / 90.250 | 3218.333 / 113.709 | 101 / 101 | 0.0490x | indexed-default |
+| **boolean-sale**: on sale AND category3 | PASS / PASS | 1327 / 1327 | 553.709 / 441.000 | 603.917 / 505.875 | 101 / 101 | 0.7964x | indexed-default |
+| **brand-equal**: brand EQUAL [BRAND7] | PASS / PASS | 1951 / 1951 | 183.250 / 642.917 | 201.542 / 745.709 | 101 / 101 | 3.5084x | indexed-default |
+| **decimal-equal**: price EQUAL [19.99] | KNOWN_DECIMAL_TRUNCATION / PASS | 209 / 3 | 15.792 / 3.583 | 16.875 / 4.459 | 101 / 101 | n/a | indexed-default |
+| **decimal-gte**: price GREATER_THAN_EQUAL [495.25] | KNOWN_DECIMAL_TRUNCATION / PASS | 991 / 950 | 84.333 / 295.750 | 93.291 / 352.000 | 101 / 101 | n/a | indexed-default |
+| **decimal-lte**: price LESS_THAN_EQUAL [19.50] | KNOWN_DECIMAL_TRUNCATION / PASS | 2975 / 2869 | 364.417 / 901.625 | 380.291 / 1043.834 | 101 / 101 | n/a | indexed-default |
+| **enum-tier**: tier PRO AND status active | PASS / PASS | 23329 / 23329 | 8871.166 / 7490.584 | 10649.916 / 7999.750 | 101 / 101 | 0.8444x | indexed-default |
+| **keyword-discovery**: active emea | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **keyword-filtered**: wireles lamp | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **keyword-punctuation**: wireless, lamp! | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **keyword-stem**: chargers | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **keyword-typo**: wireles lamp | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **limit-20**: status EQUAL [active] | PASS / PASS | 20 / 20 | 13815.000 / 10.834 | 16902.542 / 12.625 | 101 / 101 | n/a | indexed-default |
+| **long-views**: serial GREATER_THAN [3004990000] | PASS / PASS | 208 / 208 | 19.916 / 64.958 | 21.917 / 80.584 | 101 / 101 | 3.2616x | indexed-default |
+| **one-edit-suggestion**: keybord | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **prefix-predictions**: wirel | UNSUPPORTED / UNSUPPORTED | n/a / n/a | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
+| **projection**: brand EQUAL [Brand7] | PASS / PASS | 1951 / 1951 | 304.041 / 2357.584 | 328.417 / 3030.625 | 101 / 101 | 7.7542x | indexed-default |
+| **region-in**: region EQUAL [emea, apac] | PASS / PASS | 40009 / 40009 | 8844.375 / 12623.875 | 10220.625 / 13244.625 | 101 / 101 | 1.4273x | direct-in |
+| **sizes-all**: sizes 9 AND 10 AND category3 | PASS / PASS | 260 / 260 | 568.875 / 1776.375 | 623.750 / 1891.209 | 101 / 101 | 3.1226x | correlated-exists |
+| **sizes-either**: size 13 AND region emea | PASS / PASS | 4866 / 4866 | 3229.792 / 3848.292 | 4109.250 / 4048.208 | 101 / 101 | 1.1915x | intersections |
+| **stars-between**: quantity BETWEEN 2 and 3 | PASS / PASS | 39960 / 39960 | 11502.041 / 12474.541 | 13724.792 / 13130.584 | 101 / 101 | 1.0846x | indexed-default |
+| **stars-gt**: quantity GREATER_THAN [4] | PASS / PASS | 20122 / 20122 | 4308.875 / 6050.292 | 4899.375 / 6447.708 | 101 / 101 | 1.4041x | indexed-default |
+| **stars-gte**: quantity GREATER_THAN_EQUAL [4] | PASS / PASS | 39805 / 39805 | 12335.208 / 11999.625 | 13972.916 / 12507.291 | 101 / 101 | 0.9728x | indexed-default |
+| **stars-lt**: quantity LESS_THAN [2] | PASS / PASS | 20235 / 20235 | 4783.375 / 6263.708 | 6499.125 / 6891.125 | 101 / 101 | 1.3095x | indexed-default |
+| **stars-lte**: quantity LESS_THAN_EQUAL [2] | PASS / PASS | 40131 / 40131 | 13380.459 / 12529.125 | 18178.917 / 13330.042 | 101 / 101 | 0.9364x | indexed-default |
+| **status-not-equal**: status NOT_EQUAL [archived] | PASS / PASS | 80000 / 80000 | 19203.084 / 24792.708 | 25774.750 / 25832.625 | 101 / 101 | 1.2911x | direct-in |
+| **supplier-known**: supplier known AND Brand7 | PASS / PASS | 1774 / 1774 | 1446.125 / 597.042 | 2534.917 / 681.833 | 101 / 101 | 0.4129x | direct-in |
+| **supplier-null**: supplier missing AND region emea | PASS / PASS | 1980 / 1980 | 906.292 / 644.834 | 1000.625 / 753.708 | 101 / 101 | 0.7115x | indexed-default |
+| **tags-all**: tags CONTAINS_ALL [wireless, premium] | PASS / PASS | 1048 / 1048 | 247.625 / 1775.667 | 263.125 / 1928.167 | 101 / 101 | 7.1708x | intersections |
+| **tags-either**: tags CONTAINS_EITHER [gift, premium] | PASS / PASS | 21951 / 21951 | 8689.791 / 10951.375 | 10028.333 / 11475.375 | 101 / 101 | 1.2603x | direct-in |
+| **tags-either-null**: Brand7 AND tags missing or contain eco | PASS / PASS | 391 / 391 | 219.917 / 1265.166 | 257.333 / 1389.709 | 101 / 101 | 5.7529x | correlated-exists |
+| **tags-exclude**: active status AND tags exclude clearance | PASS / PASS | 61996 / 61996 | 1713972.875 / 22410.708 | 1719709.834 / 23207.166 | 15 / 101 | 0.0131x | set-difference |
+| **typed-results**: brand EQUAL [Brand7] | PASS / PASS | 1951 / 1951 | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
 
 Lowest and highest per-query ratios (descriptive, not universal speedups):
 
-- `tags-exclude`: Kiara 14663.549601 ms; SQLite 47.469675 ms; SQLite/Kiara 0.003237.
+- `tags-exclude`: Kiara 1713.972875 ms; SQLite 22.410708 ms; SQLite/Kiara 0.013075.
   - Plan: `MERGE (EXCEPT)`.
   - Plan: `LEFT`.
   - Plan: `SEARCH r USING COVERING INDEX scalar_status (f_status=?)`.
   - Plan: `RIGHT`.
   - Plan: `SEARCH v USING COVERING INDEX text_values (field=? AND text_value=?)`.
-- `tags-all`: Kiara 0.788773 ms; SQLite 4.347409 ms; SQLite/Kiara 5.511610.
-  - Plan: `MERGE (INTERSECT)`.
-  - Plan: `LEFT`.
-  - Plan: `SEARCH v USING COVERING INDEX text_values (field=? AND text_value=?)`.
-  - Plan: `RIGHT`.
-  - Plan: `SEARCH v USING COVERING INDEX text_values (field=? AND text_value=?)`.
+- `projection`: Kiara 0.304041 ms; SQLite 2.357584 ms; SQLite/Kiara 7.754165.
+  - Plan: `SEARCH r USING INDEX composite_7 (f_brand=?)`.
 
-Post hoc sensitivity: removing the minimum and maximum ratios yields 0.719x. **Do not discard those queries or replace the primary aggregate with this value.** This changes workload composition, unlike the fixed-workload bootstrap.
+Post hoc sensitivity: removing the minimum and maximum ratios yields 1.252x. **Do not discard those queries or replace the primary aggregate with this value.** This changes workload composition, unlike the fixed-workload bootstrap.
 
 ### schedule-10000
 
@@ -270,42 +270,42 @@ Fixture SHA-256: `6e5b27872478957ea3152380c0eb705acb26179e3702441d3986a3e6d34657
 
 | Query | Status K / S | Matches K / S | p50 us K / S | p95 us K / S | Samples K / S | S/K | Frozen SQLite variant |
 | --- | --- | ---: | ---: | ---: | --- | ---: | --- |
-| **combined-four-fields**: concert AND city3 AND season July 15 AND capacity 250 | PASS / PASS | 18 / 18 | 9252.265 / 91.508 | 9905.205 / 134.911 | 101 / 101 | 0.0099x | indexed-default |
-| **date-between**: city3 AND dates in March | PASS / PASS | 70 / 70 | 801.671 / 58.605 | 899.178 / 92.108 | 101 / 101 | 0.0731x | indexed-default |
-| **date-equal**: date EQUAL [2026-03-15] | PASS / PASS | 33 / 33 | 5.801 / 27.803 | 6.301 / 38.504 | 101 / 101 | 4.7928x | indexed-default |
-| **date-gt**: date GREATER_THAN [2026-12-29] | PASS / PASS | 46 / 46 | 8.100 / 34.503 | 9.600 / 57.805 | 101 / 101 | 4.2596x | indexed-default |
-| **date-range**: season includes July 15 AND tour | PASS / PASS | 374 / 374 | 137977.646 / 321.328 | 147414.345 / 378.431 | 19-27 / 101 | 0.0023x | indexed-default |
-| **date-range-list**: windows CONTAINS_EITHER [2026-12-25] | PASS / PASS | 93 / 93 | 26.002 / 106.609 | 32.603 / 155.313 | 101 / 101 | 4.1000x | intersections |
-| **date-range-null**: window EQUAL [null] | PASS / PASS | 2000 / 2000 | 638.261 / 1207.902 | 703.468 / 1274.511 | 101 / 101 | 1.8925x | indexed-default |
-| **dates-all**: dates CONTAINS_ALL [2026-04-11, 2026-07-20] | PASS / PASS | 17 / 17 | 9.401 / 198.517 | 15.501 / 242.220 | 101 / 101 | 21.1166x | intersections |
-| **dates-either**: open date pool[10] AND concert | PASS / PASS | 110 / 110 | 100.909 / 375.532 | 144.613 / 420.134 | 101 / 101 | 3.7215x | intersections |
-| **datetime-range**: timeWindow CONTAINS_EITHER [2026-04-01 09:30:00] | PASS / PASS | 871 / 871 | 295.825 / 719.361 | 363.423 / 786.068 | 101 / 101 | 2.4317x | indexed-default |
-| **datetime-range-list-all**: timeWindows CONTAINS_ALL [2026-04-01 10:00:00, 2026-04-01 14:00:00] | PASS / PASS | 871 / 871 | 316.628 / 2348.704 | 409.436 / 2470.214 | 101 / 101 | 7.4179x | intersections |
-| **limit-20**: category EQUAL [concert] | PASS / PASS | 20 / 20 | 335.129 / 23.001 | 423.035 / 49.104 | 101 / 101 | n/a | indexed-default |
-| **prefix-range**: age band includes AA21 AND city3 | PASS / PASS | 280 / 280 | 52896.914 / 199.817 | 56126.783 / 252.322 | 50-64 / 101 | 0.0038x | indexed-default |
-| **range-all**: band CONTAINS_ALL [100, 900] | PASS / PASS | 445 / 445 | 4822.314 / 534.445 | 5020.831 / 601.651 | 101 / 101 | 0.1108x | indexed-default |
-| **range-equal**: band EQUAL [100-200] | PASS / PASS | 48 / 48 | 9.401 / 36.503 | 13.401 / 51.604 | 101 / 101 | 3.8829x | indexed-default |
-| **range-list-all**: bands CONTAINS_ALL [20, 170] | PASS / PASS | 1232 / 1232 | 723.660 / 9339.362 | 782.066 / 9906.346 | 101 / 101 | 12.9057x | intersections |
-| **range-list-point**: duration includes 125 AND city3 | PASS / PASS | 284 / 284 | 715.361 / 1374.619 | 763.865 / 1452.325 | 101 / 101 | 1.9216x | indexed-default |
-| **range-not**: bands NOT_CONTAINS [125] | PASS / PASS | 6793 / 6793 | 6530.762 / 6642.957 | 10006.174 / 6909.090 | 101 / 101 | 1.0172x | set-difference |
-| **range-point**: capacity includes 250 AND expo | PASS / PASS | 948 / 948 | 7652.857 / 663.358 | 8447.025 / 726.662 | 101 / 101 | 0.0867x | indexed-default |
-| **timestamp-window**: start time June 1, 08:00 inclusive to 12:00 exclusive | PASS / PASS | 7 / 7 | 1530.831 / 14.301 | 1687.446 / 19.202 | 101 / 101 | 0.0093x | indexed-default |
-| **timestamps-all**: timestamps CONTAINS_ALL [2026-02-20 10:00:00, 2026-04-11 10:00:00] | PASS / PASS | 23 / 23 | 18.201 / 201.817 | 26.902 / 252.521 | 101 / 101 | 11.0882x | intersections |
-| **timestamps-either**: session pool[5] AND city3 | PASS / PASS | 53 / 53 | 83.407 / 225.018 | 116.410 / 289.524 | 101 / 101 | 2.6978x | intersections |
-| **typed-results**: region EQUAL [venue3] | PASS / PASS | 239 / 239 | n/a | n/a | 0 / 0 | n/a | not timed |
+| **combined-four-fields**: concert AND city3 AND season July 15 AND capacity 250 | PASS / PASS | 18 / 18 | 1239.791 / 35.542 | 1333.041 / 44.583 | 101 / 101 | 0.0287x | indexed-default |
+| **date-between**: city3 AND dates in March | PASS / PASS | 70 / 70 | 300.333 / 27.375 | 326.959 / 33.291 | 101 / 101 | 0.0911x | indexed-default |
+| **date-equal**: date EQUAL [2026-03-15] | PASS / PASS | 33 / 33 | 2.917 / 13.250 | 3.334 / 14.833 | 101 / 101 | 4.5423x | indexed-default |
+| **date-gt**: date GREATER_THAN [2026-12-29] | PASS / PASS | 46 / 46 | 3.708 / 16.000 | 4.625 / 19.500 | 101 / 101 | 4.3150x | indexed-default |
+| **date-range**: season includes July 15 AND tour | PASS / PASS | 374 / 374 | 13314.958 / 136.625 | 13876.250 / 157.791 | 101 / 101 | 0.0103x | indexed-default |
+| **date-range-list**: windows CONTAINS_EITHER [2026-12-25] | PASS / PASS | 93 / 93 | 13.958 / 51.625 | 16.625 / 64.708 | 101 / 101 | 3.6986x | intersections |
+| **date-range-null**: window EQUAL [null] | PASS / PASS | 2000 / 2000 | 288.875 / 588.041 | 319.834 / 672.917 | 101 / 101 | 2.0356x | indexed-default |
+| **dates-all**: dates CONTAINS_ALL [2026-04-11, 2026-07-20] | PASS / PASS | 17 / 17 | 4.125 / 72.500 | 5.084 / 79.667 | 101 / 101 | 17.5758x | intersections |
+| **dates-either**: open date pool[10] AND concert | PASS / PASS | 110 / 110 | 26.125 / 148.083 | 29.459 / 167.833 | 101 / 101 | 5.6682x | intersections |
+| **datetime-range**: timeWindow CONTAINS_EITHER [2026-04-01 09:30:00] | PASS / PASS | 871 / 871 | 123.167 / 337.708 | 136.459 / 397.833 | 101 / 101 | 2.7419x | indexed-default |
+| **datetime-range-list-all**: timeWindows CONTAINS_ALL [2026-04-01 10:00:00, 2026-04-01 14:00:00] | PASS / PASS | 871 / 871 | 127.000 / 825.167 | 145.584 / 874.667 | 101 / 101 | 6.4974x | intersections |
+| **limit-20**: category EQUAL [concert] | PASS / PASS | 20 / 20 | 91.792 / 9.708 | 103.875 / 12.625 | 101 / 101 | n/a | indexed-default |
+| **prefix-range**: age band includes AA21 AND city3 | PASS / PASS | 280 / 280 | 5388.542 / 92.791 | 5957.542 / 114.750 | 101 / 101 | 0.0172x | indexed-default |
+| **range-all**: band CONTAINS_ALL [100, 900] | PASS / PASS | 445 / 445 | 1178.500 / 240.000 | 1272.792 / 294.334 | 101 / 101 | 0.2036x | indexed-default |
+| **range-equal**: band EQUAL [100-200] | PASS / PASS | 48 / 48 | 4.917 / 17.708 | 5.958 / 22.375 | 101 / 101 | 3.6014x | indexed-default |
+| **range-list-all**: bands CONTAINS_ALL [20, 170] | PASS / PASS | 1232 / 1232 | 252.167 / 2984.792 | 266.000 / 3098.375 | 101 / 101 | 11.8366x | intersections |
+| **range-list-point**: duration includes 125 AND city3 | PASS / PASS | 284 / 284 | 210.708 / 481.500 | 269.500 / 553.791 | 101 / 101 | 2.2852x | indexed-default |
+| **range-not**: bands NOT_CONTAINS [125] | PASS / PASS | 6793 / 6793 | 2355.417 / 2645.583 | 4788.875 / 2794.750 | 101 / 101 | 1.1232x | set-difference |
+| **range-point**: capacity includes 250 AND expo | PASS / PASS | 948 / 948 | 2957.041 / 293.875 | 3183.583 / 320.625 | 101 / 101 | 0.0994x | indexed-default |
+| **timestamp-window**: start time June 1, 08:00 inclusive to 12:00 exclusive | PASS / PASS | 7 / 7 | 357.042 / 5.333 | 443.875 / 6.083 | 101 / 101 | 0.0149x | indexed-default |
+| **timestamps-all**: timestamps CONTAINS_ALL [2026-02-20 10:00:00, 2026-04-11 10:00:00] | PASS / PASS | 23 / 23 | 7.042 / 72.250 | 7.959 / 81.375 | 101 / 101 | 10.2599x | intersections |
+| **timestamps-either**: session pool[5] AND city3 | PASS / PASS | 53 / 53 | 19.542 / 88.292 | 22.708 / 103.208 | 101 / 101 | 4.5181x | intersections |
+| **typed-results**: region EQUAL [venue3] | PASS / PASS | 239 / 239 | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
 
 Lowest and highest per-query ratios (descriptive, not universal speedups):
 
-- `date-range`: Kiara 137.977646 ms; SQLite 0.321328 ms; SQLite/Kiara 0.002329.
+- `date-range`: Kiara 13.314958 ms; SQLite 0.136625 ms; SQLite/Kiara 0.010261.
   - Plan: `SEARCH r USING COVERING INDEX composite_10 (f_category=? AND f_window_prefix=? AND f_window_lower<?)`.
-- `dates-all`: Kiara 0.009401 ms; SQLite 0.198517 ms; SQLite/Kiara 21.116583.
+- `dates-all`: Kiara 0.004125 ms; SQLite 0.072500 ms; SQLite/Kiara 17.575758.
   - Plan: `MERGE (INTERSECT)`.
   - Plan: `LEFT`.
   - Plan: `SEARCH v USING COVERING INDEX numeric_values (field=? AND number_value=?)`.
   - Plan: `RIGHT`.
   - Plan: `SEARCH v USING COVERING INDEX numeric_values (field=? AND number_value=?)`.
 
-Post hoc sensitivity: removing the minimum and maximum ratios yields 0.774x. **Do not discard those queries or replace the primary aggregate with this value.** This changes workload composition, unlike the fixed-workload bootstrap.
+Post hoc sensitivity: removing the minimum and maximum ratios yields 1.001x. **Do not discard those queries or replace the primary aggregate with this value.** This changes workload composition, unlike the fixed-workload bootstrap.
 
 ### schedule-100000
 
@@ -315,42 +315,42 @@ Fixture SHA-256: `c5665efceaaa727ba5404e8fa9482139c56ea1712b6aa59ce3bb4bcd30bf8d
 
 | Query | Status K / S | Matches K / S | p50 us K / S | p95 us K / S | Samples K / S | S/K | Frozen SQLite variant |
 | --- | --- | ---: | ---: | ---: | --- | ---: | --- |
-| **combined-four-fields**: concert AND city3 AND season July 15 AND capacity 250 | PASS / PASS | 173 / 173 | 441433.915 / 369.629 | 459060.069 / 431.934 | 15 / 101 | 0.0008x | indexed-default |
-| **date-between**: city3 AND dates in March | PASS / PASS | 735 / 735 | 12981.361 / 479.341 | 15542.267 / 518.743 | 101 / 101 | 0.0369x | indexed-default |
-| **date-equal**: date EQUAL [2026-03-15] | PASS / PASS | 279 / 279 | 56.905 / 170.413 | 85.307 / 204.722 | 101 / 101 | 2.9947x | indexed-default |
-| **date-gt**: date GREATER_THAN [2026-12-29] | PASS / PASS | 525 / 525 | 140.212 / 294.729 | 192.018 / 350.829 | 101 / 101 | 2.1020x | indexed-default |
-| **date-range**: season includes July 15 AND tour | PASS / PASS | 4064 / 4064 | 9638759.384 / 3147.366 | 9713888.890 / 3258.556 | 15 / 101 | 0.0003x | indexed-default |
-| **date-range-list**: windows CONTAINS_EITHER [2026-12-25] | PASS / PASS | 1022 / 1022 | 408.233 / 1138.689 | 491.842 / 1212.696 | 101 / 101 | 2.7893x | intersections |
-| **date-range-null**: window EQUAL [null] | PASS / PASS | 20000 / 20000 | 19688.197 / 11949.614 | 23465.323 / 12397.800 | 101 / 101 | 0.6069x | indexed-default |
-| **dates-all**: dates CONTAINS_ALL [2026-04-11, 2026-07-20] | PASS / PASS | 187 / 187 | 237.720 / 1819.248 | 300.825 / 1900.149 | 101 / 101 | 7.6529x | intersections |
-| **dates-either**: open date pool[10] AND concert | PASS / PASS | 1083 / 1083 | 1693.853 / 3307.820 | 2282.095 / 3396.429 | 101 / 101 | 1.9528x | intersections |
-| **datetime-range**: timeWindow CONTAINS_EITHER [2026-04-01 09:30:00] | PASS / PASS | 8262 / 8262 | 6217.404 / 6730.648 | 8851.518 / 6941.992 | 101 / 101 | 1.0825x | indexed-default |
-| **datetime-range-list-all**: timeWindows CONTAINS_ALL [2026-04-01 10:00:00, 2026-04-01 14:00:00] | PASS / PASS | 8262 / 8262 | 6680.972 / 23167.865 | 8647.340 / 24383.469 | 101 / 101 | 3.4677x | intersections |
-| **limit-20**: category EQUAL [concert] | PASS / PASS | 20 / 20 | 4093.036 / 23.402 | 5217.529 / 29.202 | 101 / 101 | n/a | indexed-default |
-| **prefix-range**: age band includes AA21 AND city3 | PASS / PASS | 2836 / 2836 | 1241023.330 / 1876.247 | 1315717.771 / 1950.366 | 15 / 101 | 0.0015x | indexed-default |
-| **range-all**: band CONTAINS_ALL [100, 900] | PASS / PASS | 4481 / 4481 | 74582.229 / 4866.300 | 84918.592 / 4986.410 | 36-42 / 101 | 0.0652x | indexed-default |
-| **range-equal**: band EQUAL [100-200] | PASS / PASS | 495 / 495 | 147.413 / 299.826 | 207.417 / 353.430 | 101 / 101 | 2.0339x | indexed-default |
-| **range-list-all**: bands CONTAINS_ALL [20, 170] | PASS / PASS | 12594 / 12594 | 20901.897 / 116236.811 | 26947.812 / 121136.329 | 101 / 26 | 5.5611x | intersections |
-| **range-list-point**: duration includes 125 AND city3 | PASS / PASS | 2547 / 2547 | 10895.463 / 17880.932 | 14261.491 / 21985.861 | 101 / 101 | 1.6411x | indexed-default |
-| **range-not**: bands NOT_CONTAINS [125] | PASS / PASS | 68803 / 68803 | 83463.254 / 68101.927 | 90827.007 / 69979.379 | 31-34 / 43-44 | 0.8160x | set-difference |
-| **range-point**: capacity includes 250 AND expo | PASS / PASS | 9294 / 9294 | 118125.520 / 6154.498 | 124792.220 / 6288.309 | 22-27 / 101 | 0.0521x | indexed-default |
-| **timestamp-window**: start time June 1, 08:00 inclusive to 12:00 exclusive | PASS / PASS | 77 / 77 | 29157.781 / 54.904 | 34220.474 / 91.908 | 94-101 / 101 | 0.0019x | indexed-default |
-| **timestamps-all**: timestamps CONTAINS_ALL [2026-02-20 10:00:00, 2026-04-11 10:00:00] | PASS / PASS | 214 / 214 | 244.219 / 1842.747 | 300.224 / 1904.951 | 101 / 101 | 7.5455x | intersections |
-| **timestamps-either**: session pool[5] AND city3 | PASS / PASS | 461 / 461 | 1316.097 / 1890.761 | 1421.704 / 1967.760 | 101 / 101 | 1.4366x | intersections |
-| **typed-results**: region EQUAL [venue3] | PASS / PASS | 2577 / 2577 | n/a | n/a | 0 / 0 | n/a | not timed |
+| **combined-four-fields**: concert AND city3 AND season July 15 AND capacity 250 | PASS / PASS | 173 / 173 | 57461.958 / 139.000 | 61591.125 / 159.542 | 41-53 / 101 | 0.0024x | indexed-default |
+| **date-between**: city3 AND dates in March | PASS / PASS | 735 / 735 | 6566.000 / 230.750 | 7984.167 / 261.458 | 101 / 101 | 0.0351x | indexed-default |
+| **date-equal**: date EQUAL [2026-03-15] | PASS / PASS | 279 / 279 | 25.583 / 90.750 | 29.833 / 106.417 | 101 / 101 | 3.5473x | indexed-default |
+| **date-gt**: date GREATER_THAN [2026-12-29] | PASS / PASS | 525 / 525 | 51.709 / 160.500 | 58.167 / 185.209 | 101 / 101 | 3.1039x | indexed-default |
+| **date-range**: season includes July 15 AND tour | PASS / PASS | 4064 / 4064 | 1074819.167 / 1458.250 | 1111035.000 / 1712.375 | 15 / 101 | 0.0014x | indexed-default |
+| **date-range-list**: windows CONTAINS_EITHER [2026-12-25] | PASS / PASS | 1022 / 1022 | 178.166 / 497.084 | 193.958 / 612.166 | 101 / 101 | 2.7900x | direct-in |
+| **date-range-null**: window EQUAL [null] | PASS / PASS | 20000 / 20000 | 8727.875 / 5531.208 | 14130.458 / 6301.792 | 101 / 101 | 0.6337x | indexed-default |
+| **dates-all**: dates CONTAINS_ALL [2026-04-11, 2026-07-20] | PASS / PASS | 187 / 187 | 72.875 / 666.292 | 79.625 / 727.333 | 101 / 101 | 9.1429x | intersections |
+| **dates-either**: open date pool[10] AND concert | PASS / PASS | 1083 / 1083 | 552.042 / 1331.917 | 804.500 / 1427.083 | 101 / 101 | 2.4127x | intersections |
+| **datetime-range**: timeWindow CONTAINS_EITHER [2026-04-01 09:30:00] | PASS / PASS | 8262 / 8262 | 2674.666 / 3136.667 | 3420.291 / 3423.250 | 101 / 101 | 1.1727x | indexed-default |
+| **datetime-range-list-all**: timeWindows CONTAINS_ALL [2026-04-01 10:00:00, 2026-04-01 14:00:00] | PASS / PASS | 8262 / 8262 | 3160.792 / 8438.084 | 3451.500 / 8906.833 | 101 / 101 | 2.6696x | intersections |
+| **limit-20**: category EQUAL [concert] | PASS / PASS | 20 / 20 | 1641.500 / 10.250 | 4417.583 / 16.292 | 101 / 101 | n/a | indexed-default |
+| **prefix-range**: age band includes AA21 AND city3 | PASS / PASS | 2836 / 2836 | 164348.542 / 891.792 | 171432.125 / 1034.208 | 16-19 / 101 | 0.0054x | indexed-default |
+| **range-all**: band CONTAINS_ALL [100, 900] | PASS / PASS | 4481 / 4481 | 19142.959 / 2119.666 | 21762.167 / 2274.375 | 91-101 / 101 | 0.1107x | indexed-default |
+| **range-equal**: band EQUAL [100-200] | PASS / PASS | 495 / 495 | 57.750 / 148.875 | 68.000 / 171.625 | 101 / 101 | 2.5779x | indexed-default |
+| **range-list-all**: bands CONTAINS_ALL [20, 170] | PASS / PASS | 12594 / 12594 | 7270.584 / 39512.541 | 9105.750 / 43568.167 | 101 / 64-78 | 5.4346x | intersections |
+| **range-list-point**: duration includes 125 AND city3 | PASS / PASS | 2547 / 2547 | 6223.375 / 5491.375 | 7681.834 / 7165.209 | 101 / 101 | 0.8824x | indexed-default |
+| **range-not**: bands NOT_CONTAINS [125] | PASS / PASS | 68803 / 68803 | 51045.958 / 27223.625 | 55664.875 / 30320.709 | 35-60 / 94-101 | 0.5333x | set-difference |
+| **range-point**: capacity includes 250 AND expo | PASS / PASS | 9294 / 9294 | 54264.375 / 2738.542 | 59277.583 / 2924.667 | 42-58 / 101 | 0.0505x | indexed-default |
+| **timestamp-window**: start time June 1, 08:00 inclusive to 12:00 exclusive | PASS / PASS | 77 / 77 | 8211.792 / 27.167 | 11257.875 / 38.959 | 101 / 101 | 0.0033x | indexed-default |
+| **timestamps-all**: timestamps CONTAINS_ALL [2026-02-20 10:00:00, 2026-04-11 10:00:00] | PASS / PASS | 214 / 214 | 85.666 / 674.833 | 96.750 / 742.042 | 101 / 101 | 7.8775x | intersections |
+| **timestamps-either**: session pool[5] AND city3 | PASS / PASS | 461 / 461 | 360.667 / 744.416 | 425.750 / 805.334 | 101 / 101 | 2.0640x | intersections |
+| **typed-results**: region EQUAL [venue3] | PASS / PASS | 2577 / 2577 | n/a / n/a | n/a / n/a | 0 / 0 | n/a | not timed |
 
 Lowest and highest per-query ratios (descriptive, not universal speedups):
 
-- `date-range`: Kiara 9638.759384 ms; SQLite 3.147366 ms; SQLite/Kiara 0.000327.
+- `date-range`: Kiara 1074.819167 ms; SQLite 1.458250 ms; SQLite/Kiara 0.001357.
   - Plan: `SEARCH r USING COVERING INDEX composite_10 (f_category=? AND f_window_prefix=? AND f_window_lower<?)`.
-- `dates-all`: Kiara 0.237720 ms; SQLite 1.819248 ms; SQLite/Kiara 7.652903.
+- `dates-all`: Kiara 0.072875 ms; SQLite 0.666292 ms; SQLite/Kiara 9.142943.
   - Plan: `MERGE (INTERSECT)`.
   - Plan: `LEFT`.
   - Plan: `SEARCH v USING COVERING INDEX numeric_values (field=? AND number_value=?)`.
   - Plan: `RIGHT`.
   - Plan: `SEARCH v USING COVERING INDEX numeric_values (field=? AND number_value=?)`.
 
-Post hoc sensitivity: removing the minimum and maximum ratios yields 0.361x. **Do not discard those queries or replace the primary aggregate with this value.** This changes workload composition, unlike the fixed-workload bootstrap.
+Post hoc sensitivity: removing the minimum and maximum ratios yields 0.435x. **Do not discard those queries or replace the primary aggregate with this value.** This changes workload composition, unlike the fixed-workload bootstrap.
 
 ## Interpretation and publication limits
 

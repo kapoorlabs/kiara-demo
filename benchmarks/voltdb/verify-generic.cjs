@@ -91,9 +91,12 @@ for (const dataset of cfg.datasets) {
   assert.equal(k.length, cfg.forks); assert.equal(v.length, cfg.forks);
   const names = k[0].observations.map(o => o.query.scenario);
   assert.equal(new Set(names).size, names.length);
+  let kiaraVersion;
   for (const t of [...preflight, ...trials]) {
     assert.equal(t.environment.voltdbProfile, 'generic');
-    assert.equal(t.environment.kiara, '2.0.16');
+    if (!kiaraVersion) kiaraVersion = t.environment.kiara;
+    assert.equal(t.environment.kiara, kiaraVersion);
+    assert(/^\d+\.\d+\.\d+/.test(kiaraVersion));
     assert.equal(t.dataSha256, preflight[0].dataSha256);
     const h = t.environment.benchmarkJarSha256;
     assert(/^[a-f0-9]{64}$/.test(h));
